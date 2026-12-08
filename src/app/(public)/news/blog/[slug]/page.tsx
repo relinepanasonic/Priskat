@@ -39,23 +39,27 @@ async function getPost(slug: string): Promise<BlogPostRow | null> {
   return (data as BlogPostRow) ?? null;
 }
 
+const escapeHtml = (s: string) =>
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+
 // Minimal Markdown -> HTML for our own generated content (## headings, paragraphs).
-// The generator only ever produces headings + plain paragraphs, so this stays deliberately small.
+// The generator only ever produces headings + plain paragraphs, but the text is escaped first regardless:
+// it comes from an AI generator reading outside sources, so it is never trusted to contain real HTML.
 function renderMarkdown(md: string): string {
-  // Strip bold/italic markdown syntaxes like **, __, *, _
+  // Strip bold/italic markdown syntaxes like **, __, *, _ before escaping (so the asterisks themselves never show)
   const cleanMd = md.replace(/(\*\*|__|\*|_)(.*?)\1/g, "$2");
-  
+
   return cleanMd
     .split(/\n{2,}/)
     .map((block) => {
       const trimmed = block.trim();
       if (trimmed.startsWith("## ")) {
-        return `<h2>${trimmed.slice(3)}</h2>`;
+        return `<h2>${escapeHtml(trimmed.slice(3))}</h2>`;
       }
       if (trimmed.startsWith("# ")) {
-        return `<h2>${trimmed.slice(2)}</h2>`;
+        return `<h2>${escapeHtml(trimmed.slice(2))}</h2>`;
       }
-      return `<p>${trimmed.replace(/\n/g, "<br />")}</p>`;
+      return `<p>${escapeHtml(trimmed).replace(/\n/g, "<br />")}</p>`;
     })
     .join("\n");
 }
