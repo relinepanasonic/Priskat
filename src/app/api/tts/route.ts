@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { createClient as createServerClient } from "@/lib/supabase/server";
 import { cleanVerse } from "@/lib/bibleText";
 import { OLD_TESTAMENT, NEW_TESTAMENT, DEUTEROCANONICA } from "@/lib/bibleBooks";
 
@@ -10,7 +11,10 @@ import { OLD_TESTAMENT, NEW_TESTAMENT, DEUTEROCANONICA } from "@/lib/bibleBooks"
  * The text always comes from our own database (never from the caller), and every
  * answer is cached on the CDN for a year, so each verse is synthesised once.
  * No AZURE_SPEECH_KEY → 501 and the app falls back to the phone's own voice.
+ * Only signed-in members can reach the paid voice (the app falls back to the phone voice on 401/429), and each
+ * member gets TTS_HOURLY_LIMIT fresh syntheses an hour (CDN cache hits never reach this code, so they are free).
  */
+const TTS_HOURLY_LIMIT = 300;
 const BOOKS = new Map([...OLD_TESTAMENT, ...NEW_TESTAMENT, ...DEUTEROCANONICA].map((b) => [b.no, b]));
 const VOICES = {
   id: { f: "id-ID-GadisNeural", m: "id-ID-ArdiNeural", locale: "id-ID" },
@@ -27,6 +31,13 @@ export async function GET(request: Request) {
   // Gemini stays off unless TTS_PROVIDER=gemini is set explicitly (a GEMINI_API_KEY alone does nothing)
   const provider = want === "gemini" && geminiKey ? "gemini" : azureKey && region ? "azure" : null;
   if (!provider) return NextResponse.json({ error: "tts-disabled" }, { status: 501 });
+
+  const auth = await createServerClient();
+  const { data: { user } } = await auth.auth.getUser();
+  if (!user) return NextResponse.json({ error: "sign-in-required" }, { status: 401 });
+  // tts_rate_check lives in supabase/149_tts_rate_limit.sql; until that is run the limit is simply not enforced
+  const { data: allowed, error: limitErr } = await auth.rpc("tts_rate_check", { p_limit: TTS_HOURLY_LIMIT });
+  if (!limitErr && allowed === false) return NextResponse.json({ error: "rate-limited" }, { status: 429, headers: { "Retry-After": "3600" } });
 
   const p = new URL(request.url).searchParams;
   const book = Number(p.get("b"));
